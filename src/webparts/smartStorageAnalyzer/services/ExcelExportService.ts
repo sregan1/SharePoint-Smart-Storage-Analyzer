@@ -108,6 +108,14 @@ function downloadBlob(blob: Blob, filename: string): void {
 
 export class ExcelExportService {
   async export(entries: FileEntry[], summary: StorageReportSummary, siteUrl: string): Promise<void> {
+    const { blob, fileName } = await this.buildWorkbook(entries, summary, siteUrl);
+    downloadBlob(blob, fileName);
+  }
+
+  /** The same workbook export() downloads, as a Blob — for uploading to SharePoint. */
+  async buildWorkbook(
+    entries: FileEntry[], summary: StorageReportSummary, siteUrl: string,
+  ): Promise<{ blob: Blob; fileName: string }> {
     const Excel = await loadExcelJS();
     const wb = new Excel.Workbook();
     this.addSummarySheet(wb, summary, siteUrl, entries.length);
@@ -117,7 +125,7 @@ export class ExcelExportService {
     const blob = new Blob([buffer as ArrayBuffer], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
-    downloadBlob(blob, `SP_StorageReport_${siteNameForFilename(siteUrl)}_${timestampSuffix()}.xlsx`);
+    return { blob, fileName: `SP_StorageReport_${siteNameForFilename(siteUrl)}_${timestampSuffix()}.xlsx` };
   }
 
   private addSummarySheet(
@@ -252,14 +260,15 @@ export class ExcelExportService {
     // =, +, -, @, tab, or CR makes Excel/Sheets interpret the cell as a
     // formula when the file is opened — file/author names are
     // attacker-influenceable in a shared tenant. Prefixing with a single
-    // quote forces text interpretation; Excel does not display the quote
-    // itself. Applied unconditionally rather than only to "text" columns —
+    // quote forces text interpretation. In a CSV the quote stays visible in
+    // the cell (only typed entries hide it), which is the accepted cost of
+    // the guard. Applied unconditionally rather than only to "text" columns —
     // no current column emits a leading '-' from a legitimate value (sizes/
     // ages are always >= 0), so there's nothing to special-case.
     if (/^[=+\-@\t\r]/.test(s)) {
       s = `'${s}`;
     }
-    return s.includes(',') || s.includes('"') || s.includes('\n')
+    return s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')
       ? `"${s.replace(/"/g, '""')}"`
       : s;
   }

@@ -99,7 +99,9 @@ export const LIBRARY_TEMPLATES = [101, 109, 119];
 // diagnosability (it shows up in tenant request logs, which is what lets an
 // admin or Microsoft support attribute throttling to this web part) rather
 // than as a throttling exemption.
-const CLIENT_TAG = 'SmartStorageAnalyzer/1.2.0';
+// Version comes from package.json so it cannot drift from the shipped build.
+declare const require: (id: string) => any; // resolved by webpack at build time
+const CLIENT_TAG = `SmartStorageAnalyzer/${(require('../../../../../package.json') as { version: string }).version}`;
 
 // Rejection used when a request is abandoned because its scan was canceled.
 // Named like the DOM's AbortError so callers can tell it from a real failure.
@@ -338,6 +340,8 @@ export class SpApiClient {
   }[] = [];
   private batchTimer: ReturnType<typeof setTimeout> | undefined;
   private batchSeq = 0;
+  // Running count per group, so enqueue() is O(1) instead of rescanning the queue.
+  private queuedPerGroup: Record<BatchGroup, number> = { default: 0, small: 0 };
   // SPO documents a higher per-batch ceiling, but large batches are slower to
   // fail and harder to attribute when one member misbehaves. 20 captures
   // nearly all of the win at a fraction of the blast radius.
@@ -401,8 +405,7 @@ export class SpApiClient {
       // long before it filled (because unrelated 'default' requests pushed the
       // total over 20) or let it overshoot — both of which defeat the point of
       // having two ceilings at all.
-      let queuedInGroup = 0;
-      for (const item of this.batchQueue) if (item.group === group) queuedInGroup++;
+      const queuedInGroup = ++this.queuedPerGroup[group];
       if (queuedInGroup >= SpApiClient.batchMaxFor(group)) this.flushBatches();
       else if (this.batchTimer === undefined) {
         this.batchTimer = setTimeout(() => this.flushBatches(), SpApiClient.BATCH_WINDOW_MS);
@@ -416,6 +419,7 @@ export class SpApiClient {
       this.batchTimer = undefined;
     }
     const queued = this.batchQueue.splice(0, this.batchQueue.length);
+    this.queuedPerGroup = { default: 0, small: 0 };
     if (queued.length === 0) return;
 
     // Partitioned by (site, group).
@@ -468,10 +472,28 @@ export class SpApiClient {
       'Accept: application/json;odata=nometadata\r\n\r\n'
     )).join('') + `--${boundary}--\r\n`;
 
+    // The envelope may stop waiting only when EVERY member has been canceled;
+    // one member still wanted keeps it alive.
+    const envelopeAbort = new AbortController();
+    const memberSignals = group.map((item) => item.signal);
+    const checkAllAborted = (): void => {
+      if (memberSignals.every((sig) => sig?.aborted)) envelopeAbort.abort();
+    };
+    memberSignals.forEach((sig) => sig?.addEventListener('abort', checkAllAborted));
     let parts: { status: number; body: string }[];
     try {
-      parts = await this.postBatch(siteUrl, boundary, body);
+      parts = await this.postBatch(siteUrl, boundary, body, 0, envelopeAbort.signal);
     } catch (err: any) {
+      memberSignals.forEach((sig) => sig?.removeEventListener('abort', checkAllAborted));
+      if (err?.name === 'AbortError') {
+        // Canceled while waiting out throttling: canceled members reject here,
+        // any member still wanted falls back to an individual request.
+        await Promise.all(group.map(async (item) => {
+          try { item.resolve(await this.getJsonDirect(item.url, 0, item.signal)); }
+          catch (e) { item.reject(e); }
+        }));
+        return;
+      }
       // The batch envelope itself failed (or the endpoint is unavailable on
       // this tenant). Fall back to individual requests rather than failing
       // every caller in the group — batching is an optimization and must
@@ -501,6 +523,8 @@ export class SpApiClient {
       }));
       return;
     }
+
+    memberSignals.forEach((sig) => sig?.removeEventListener('abort', checkAllAborted));
 
     // Batch responses come back in request order. If the count doesn't line
     // up, the mapping is untrustworthy — resolving the wrong body against the
@@ -559,9 +583,10 @@ export class SpApiClient {
     boundary: string,
     body: string,
     attempt = 0,
+    signal?: AbortSignal,
   ): Promise<{ status: number; body: string }[]> {
-    await this.waitOutThrottle();
-    await this.acquireSlot();
+    await this.waitOutThrottle(signal);
+    await this.acquireSlot(signal);
     // ONE, regardless of how many members ride inside. That is exactly what
     // makes this counter useful: a batched scan issuing far fewer requests than
     // it measures files is coalescing correctly.
@@ -618,8 +643,9 @@ export class SpApiClient {
         isNaN(header) ? fallback : Math.max(header, 1),
         SpApiClient.MAX_RETRY_AFTER_SECONDS,
       ));
+      throwIfAborted(signal);
       if (attempt < SpApiClient.RETRY_BACKOFF_SECONDS.length) {
-        return this.postBatch(siteUrl, boundary, body, attempt + 1);
+        return this.postBatch(siteUrl, boundary, body, attempt + 1, signal);
       }
       // Budget exhausted. Now the caller's per-member fallback is the lesser
       // evil: each member gets its own retry budget and its own slot, which at
@@ -863,6 +889,9 @@ export class SpApiClient {
   public async runConcurrent<T>(
     tasks: (() => Promise<T | undefined>)[],
     concurrency = 5,
+    // Called for each task that rejected, so callers can count failures
+    // instead of silently reading them as "no data".
+    onError?: (err: unknown, index: number) => void,
   ): Promise<(T | undefined)[]> {
     if (tasks.length === 0) return [];
     const results: (T | undefined)[] = new Array(tasks.length);
@@ -871,7 +900,7 @@ export class SpApiClient {
       while (idx < tasks.length) {
         const i = idx++;
         try { results[i] = await tasks[i](); }
-        catch { results[i] = undefined; }
+        catch (err) { results[i] = undefined; onError?.(err, i); }
       }
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, worker));

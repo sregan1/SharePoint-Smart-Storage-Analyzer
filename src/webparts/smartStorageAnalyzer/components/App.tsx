@@ -6,11 +6,12 @@ import {
   createDOMRenderer,
   RendererProvider,
   Button,
+  Spinner,
   Text,
   tokens,
   Theme,
 } from '@fluentui/react-components';
-import { Settings24Regular, HardDrive24Regular } from '@fluentui/react-icons';
+import { Settings24Regular, HardDrive24Regular, Warning20Regular } from '@fluentui/react-icons';
 import { WebPartContext } from '@microsoft/sp-webpart-base';
 import * as strings from 'SmartStorageAnalyzerWebPartStrings';
 
@@ -23,6 +24,7 @@ import { SettingsView } from './SettingsView';
 import { clampConcurrency, clampStaleDays, clampVeryStaleDays } from '../utils/settingsBounds';
 import { safeGet, safeSet } from '../utils/safeStorage';
 import { readableTextOn } from './shared/readableText';
+import { readLinkState } from '../utils/reportFilters';
 
 export type AppView = 'home' | 'tree' | 'list' | 'report' | 'settings';
 
@@ -193,7 +195,23 @@ export const App: React.FC<AppProps> = ({ context, sp, excel, defaultView, brand
   );
   const headerText = readableTextOn(brandColors.primary);
 
-  const [view, setView] = React.useState<AppView>(resolveInitialView(defaultView));
+  // A shared link (see reportFilters.ts) opens the Storage Report with its
+  // filter applied and loads the newest saved scan; read once.
+  const linkState = React.useMemo(() => readLinkState(), []);
+  const [view, setView] = React.useState<AppView>(linkState ? 'report' : resolveInitialView(defaultView));
+  const [scanActive, setScanActive] = React.useState(false);
+  // The link's filter applies to the first visit only, not every return to the report.
+  const [linkPending, setLinkPending] = React.useState(!!linkState);
+  React.useEffect(() => { if (view !== 'report') setLinkPending(false); }, [view]);
+
+  // The property pane's default view is otherwise only read at first render.
+  // Apply a later change, but never on first mount (that would override a link).
+  const prevDefaultViewRef = React.useRef(defaultView);
+  React.useEffect(() => {
+    if (prevDefaultViewRef.current === defaultView) return;
+    prevDefaultViewRef.current = defaultView;
+    if (!scanActive) setView(resolveInitialView(defaultView));
+  }, [defaultView]);
   const [prevView, setPrevView] = React.useState<AppView>('home');
 
   // The web part always analyzes the site it's placed on — no cross-site
@@ -234,17 +252,20 @@ export const App: React.FC<AppProps> = ({ context, sp, excel, defaultView, brand
   }, [staleDays]);
 
   const [canManageWeb, setCanManageWeb] = React.useState<boolean | null>(null);
+  const [permissionCheckFailed, setPermissionCheckFailed] = React.useState(false);
 
   React.useEffect(() => {
     setCanManageWeb(null);
+    setPermissionCheckFailed(false);
     let canceled = false;
     sp.checkCanManageWeb(siteUrl).then((can: boolean) => {
       if (!canceled) setCanManageWeb(can);
-    }).catch(() => { if (!canceled) setCanManageWeb(true); });
+    }).catch(() => { if (!canceled) { setCanManageWeb(true); setPermissionCheckFailed(true); } });
     return () => { canceled = true; };
   }, [siteUrl]);
 
   const handleOpenSettings = (): void => {
+    if (scanActive && !window.confirm(strings.App_ConfirmLeaveScan)) return;
     setPrevView(view === 'settings' ? prevView : view);
     setView('settings');
   };
@@ -275,6 +296,12 @@ export const App: React.FC<AppProps> = ({ context, sp, excel, defaultView, brand
             </Text>
           </div>
 
+          {scanActive && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, marginLeft: 'auto' }} role="status">
+              <Spinner size="tiny" />
+              <Text size={200} style={{ color: headerText }}>{strings.App_ScanInProgress}</Text>
+            </div>
+          )}
           <Button
             appearance="transparent"
             icon={<Settings24Regular style={{ color: headerText }} />}
@@ -311,11 +338,22 @@ export const App: React.FC<AppProps> = ({ context, sp, excel, defaultView, brand
           fontSize: tokens.fontSizeBase300,
           lineHeight: tokens.lineHeightBase300,
         }}>
-          <span style={{ flexShrink: 0, fontSize: '16px' }}>⚠️</span>
+          <Warning20Regular style={{ flexShrink: 0, color: tokens.colorPaletteYellowForeground2 }} />
           <span>
             <strong>{strings.App_SiteOwnerWarning_Title}</strong>
             {strings.App_SiteOwnerWarning_Body}
           </span>
+        </div>
+      )}
+
+      {view !== 'home' && view !== 'settings' && permissionCheckFailed && canManageWeb !== false && (
+        <div role="status" style={{
+          display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS,
+          margin: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
+          fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground3,
+        }}>
+          <Warning20Regular style={{ flexShrink: 0 }} />
+          <span>{strings.App_PermissionCheckFailed}</span>
         </div>
       )}
 
@@ -350,6 +388,9 @@ export const App: React.FC<AppProps> = ({ context, sp, excel, defaultView, brand
           staleDays={staleDays}
           veryStaleDays={veryStaleDays}
           onBack={() => setView('home')}
+          onScanActiveChange={setScanActive}
+          initialFilter={linkPending ? linkState?.filter : undefined}
+          autoLoadLatest={linkPending}
         />
       )}
       {view === 'settings' && (

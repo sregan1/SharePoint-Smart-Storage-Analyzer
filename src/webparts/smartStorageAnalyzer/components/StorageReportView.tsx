@@ -2,6 +2,9 @@ import * as React from 'react';
 import {
   Button,
   Checkbox,
+  Dropdown,
+  Input,
+  Option,
   Title3,
   Body1,
   Text,
@@ -20,13 +23,16 @@ import {
   History24Regular,
   Delete24Regular,
   Document24Regular,
+  ArrowUpload24Regular,
+  Link24Regular,
+  Bookmark24Regular,
 } from '@fluentui/react-icons';
 
 import { StorageAnalyzerService } from '../services/StorageAnalyzerService';
 import { ExcelExportService } from '../services/ExcelExportService';
 import { ReportHistoryService } from '../services/ReportHistoryService';
 import {
-  CandidateTier, FileEntry, ReportDiff, ScanProgress, StorageReportSummary, StoredReport,
+  FileEntry, LibraryInfo, ReportDiff, ScanProgress, StorageReportSummary, StoredReport,
   StoredReportMeta,
 } from '../models/models';
 import { StorageTable, StorageTableColumn } from './shared/StorageTable';
@@ -36,6 +42,11 @@ import { tierColor, tierLabel } from './shared/tierBadge';
 import { useIncludeVersionHistory } from './shared/useIncludeVersionHistory';
 import { InfoTip } from './shared/InfoTip';
 import { diffReports } from '../utils/reportDiff';
+import {
+  EMPTY_FILTER, FilterPreset, ReportFilter, applyFilter, buildShareLink, isFilterActive, loadPresets, savePresets,
+} from '../utils/reportFilters';
+import { ReportInsights } from './shared/ReportInsights';
+import { TrendChart, TrendPoint } from './shared/TrendChart';
 import { isVersionHistoryIncomplete, usedVersionStrategy } from '../utils/versionCompleteness';
 import * as strings from 'SmartStorageAnalyzerWebPartStrings';
 import { formatString } from './localeUtils';
@@ -178,10 +189,18 @@ export interface StorageReportViewProps {
   staleDays: number;
   veryStaleDays: number;
   onBack: () => void;
+  // Lets the app shell know a scan is running, so it can warn before the user
+  // navigates away (which cancels it) and show an indicator.
+  onScanActiveChange?: (active: boolean) => void;
+  // From a shared link: the filter to apply, and permission to open the
+  // newest saved scan of this site automatically.
+  initialFilter?: ReportFilter;
+  autoLoadLatest?: boolean;
 }
 
 export const StorageReportView: React.FC<StorageReportViewProps> = ({
   sp, excel, siteUrl, includeSubsites, includeHidden, staleDays, veryStaleDays, onBack,
+  onScanActiveChange, initialFilter, autoLoadLatest,
 }) => {
   const styles = useStyles();
 
@@ -207,7 +226,18 @@ export const StorageReportView: React.FC<StorageReportViewProps> = ({
   const [summary, setSummary] = React.useState<StorageReportSummary | null>(null);
   const [error, setError] = React.useState('');
   const [warning, setWarning] = React.useState('');
-  const [staleOnly, setStaleOnly] = React.useState(false);
+  const [filter, setFilter] = React.useState<ReportFilter>(initialFilter ?? EMPTY_FILTER);
+  const [presets, setPresets] = React.useState<FilterPreset[]>(() => loadPresets());
+  const [presetName, setPresetName] = React.useState<string | null>(null);
+  const [filterNotice, setFilterNotice] = React.useState('');
+  const [showInsights, setShowInsights] = React.useState(false);
+  const [trendMetric, setTrendMetric] = React.useState<'total' | 'current' | 'versions' | 'stale'>('total');
+  // Save to SharePoint
+  const [saveOpen, setSaveOpen] = React.useState(false);
+  const [saveLibraries, setSaveLibraries] = React.useState<LibraryInfo[]>([]);
+  const [saveLibraryUrl, setSaveLibraryUrl] = React.useState('');
+  const [saveBusy, setSaveBusy] = React.useState(false);
+  const [saveNotice, setSaveNotice] = React.useState<{ intent: 'success' | 'error'; text: string } | null>(null);
   const [showSkippedDetails, setShowSkippedDetails] = React.useState(false);
 
   // The report currently on screen, when it was loaded from history rather
@@ -251,10 +281,19 @@ export const StorageReportView: React.FC<StorageReportViewProps> = ({
   // whole-site walk running unseen — still spending the tenant's request
   // budget and writing state into an unmounted component. Unmount cancels it.
   const mountedRef = React.useRef(true);
+  const scanActiveCbRef = React.useRef(onScanActiveChange);
+  scanActiveCbRef.current = onScanActiveChange;
   React.useEffect(() => () => {
     mountedRef.current = false;
     abortControllerRef.current?.abort();
+    scanActiveCbRef.current?.(false);
   }, []);
+  React.useEffect(() => { scanActiveCbRef.current?.(scanning); }, [scanning]);
+
+  const handleBack = (): void => {
+    if (scanning && !window.confirm(strings.App_ConfirmLeaveScan)) return;
+    onBack();
+  };
 
   const loadHistory = React.useCallback((): void => {
     reportHistory.getAll().then(setHistory).catch(() => setHistory([]));
@@ -395,10 +434,67 @@ export const StorageReportView: React.FC<StorageReportViewProps> = ({
     requestAnimationFrame(() => requestAnimationFrame(fn));
   };
 
-  const filteredEntries = React.useMemo(
-    () => (staleOnly ? entries.filter((e) => e.tier !== CandidateTier.Active) : entries),
-    [entries, staleOnly],
+  const filteredEntries = React.useMemo(() => applyFilter(entries, filter), [entries, filter]);
+  const libraryNames = React.useMemo(
+    () => Array.from(new Set(entries.map((e) => e.libraryTitle))).sort(),
+    [entries],
   );
+  const patchFilter = (patch: Partial<ReportFilter>): void => setFilter((f) => ({ ...f, ...patch }));
+
+  const handleSavePreset = (): void => {
+    const name = (presetName ?? '').trim();
+    if (!name) return;
+    const next = [...presets.filter((p) => p.name !== name), { name, filter }];
+    setPresets(next);
+    savePresets(next);
+    setPresetName(null);
+  };
+  const handleDeletePreset = (name: string): void => {
+    const next = presets.filter((p) => p.name !== name);
+    setPresets(next);
+    savePresets(next);
+  };
+  const handleCopyLink = (): void => {
+    const link = buildShareLink(filter);
+    (navigator.clipboard?.writeText(link) ?? Promise.reject(new Error('no clipboard')))
+      .then(() => setFilterNotice(strings.Report_Filter_LinkCopied))
+      .catch(() => setFilterNotice(strings.Report_Filter_LinkFailed));
+  };
+
+  const openSavePanel = (): void => {
+    setSaveNotice(null);
+    setSaveOpen(true);
+    if (saveLibraries.length > 0) return;
+    sp.getLibraries(siteUrl, false)
+      .then((libs) => {
+        const usable = libs.filter((l) => !l.isRecycleBin && l.baseTemplate === 101);
+        setSaveLibraries(usable);
+        setSaveLibraryUrl((cur) => cur || usable[0]?.serverRelativeUrl || '');
+      })
+      .catch((err: any) => setSaveNotice({
+        intent: 'error',
+        text: formatString(strings.Report_SaveLibrariesFailed, { message: err?.message ?? String(err) }),
+      }));
+  };
+  const handleSaveToSharePoint = async (): Promise<void> => {
+    const library = saveLibraries.find((l) => l.serverRelativeUrl === saveLibraryUrl);
+    if (!summary || !library || saveBusy) return;
+    setSaveBusy(true);
+    setSaveNotice(null);
+    try {
+      const { blob, fileName } = await excel.buildWorkbook(filteredEntries, summary, effectiveSiteUrl);
+      await sp.uploadFile(siteUrl, library.serverRelativeUrl, fileName, blob);
+      if (!mountedRef.current) return;
+      setSaveNotice({ intent: 'success', text: formatString(strings.Report_SaveSuccess, { fileName, library: library.title }) });
+      setSaveOpen(false);
+    } catch (err: any) {
+      if (mountedRef.current) {
+        setSaveNotice({ intent: 'error', text: formatString(strings.Report_SaveFailed, { message: err?.message ?? String(err) }) });
+      }
+    } finally {
+      if (mountedRef.current) setSaveBusy(false);
+    }
+  };
 
   // Excel export lazy-loads a lib chunk (exceljs) and writes a workbook, so
   // unlike CSV it has real ways to fail (chunk fetch, out-of-memory on a
@@ -506,10 +602,14 @@ export const StorageReportView: React.FC<StorageReportViewProps> = ({
   const [comparing, setComparing] = React.useState(false);
   const compareKey = compareIds.join('|');
 
+  // History is read through a ref so a reload of the list (after a scan or a
+  // delete) doesn't re-fetch both full listings; only a change of selection does.
+  const historyRef2 = React.useRef(history);
+  historyRef2.current = history;
   React.useEffect(() => {
     if (compareIds.length !== 2) { setComparison(null); return; }
-    const a = history.find((h) => h.id === compareIds[0]);
-    const b = history.find((h) => h.id === compareIds[1]);
+    const a = historyRef2.current.find((h) => h.id === compareIds[0]);
+    const b = historyRef2.current.find((h) => h.id === compareIds[1]);
     if (!a || !b) { setComparison(null); return; }
     const [older, newer] = a.timestamp <= b.timestamp ? [a, b] : [b, a];
 
@@ -533,7 +633,7 @@ export const StorageReportView: React.FC<StorageReportViewProps> = ({
       });
     return () => { canceled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [compareKey, history]);
+  }, [compareKey]);
 
   // IndexedDB is per-origin, so every site's/subsite's reports land in the
   // same store — filtered to the current site by default so a diff or the
@@ -655,6 +755,27 @@ export const StorageReportView: React.FC<StorageReportViewProps> = ({
     }
   }
 
+  // Trend over this site's saved scans, oldest first. One metric at a time on
+  // one axis. A scan only counts for a metric it actually measured: version
+  // history is absent from scans run without it.
+  const trendMetricLabel = trendMetric === 'current' ? strings.Report_Trend_Metric_Current
+    : trendMetric === 'versions' ? strings.Report_Trend_Metric_Versions
+      : trendMetric === 'stale' ? strings.Report_Trend_Metric_Stale
+        : strings.Report_Trend_Metric_Total;
+  const trendPoints: TrendPoint[] = React.useMemo(() => {
+    const out: TrendPoint[] = [];
+    for (const h of currentSiteHistory.slice().reverse()) {
+      const s = h.summary;
+      if ((trendMetric === 'versions') && !s.versionHistoryIncluded) continue;
+      const value = trendMetric === 'current' ? s.totalSizeBytes
+        : trendMetric === 'versions' ? (s.totalVersionSizeBytes ?? 0)
+          : trendMetric === 'stale' ? s.staleSizeBytes + s.veryStaleSizeBytes
+            : s.totalSizeBytes + (s.versionHistoryIncluded ? (s.totalVersionSizeBytes ?? 0) : 0);
+      out.push({ t: h.timestamp, value });
+    }
+    return out;
+  }, [currentSiteHistory, trendMetric]);
+
   const viewReport = async (h: StoredReportMeta): Promise<void> => {
     if (pendingViewId) return;
     setPendingViewId(h.id);
@@ -692,10 +813,21 @@ export const StorageReportView: React.FC<StorageReportViewProps> = ({
     });
   };
 
+  // From a shared link: open the newest saved scan of this site once, if any.
+  const autoLoadedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!autoLoadLatest || autoLoadedRef.current || scanning) return;
+    const newest = currentSiteHistory.find((h) => !h.listingEvicted);
+    if (!newest) return;
+    autoLoadedRef.current = true;
+    void viewReport(newest);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentSiteHistory]);
+
   return (
     <div className={styles.root}>
       <div className={styles.header}>
-        <Button appearance="subtle" icon={<ArrowLeft24Regular />} onClick={onBack} aria-label={strings.Report_BackAria} />
+        <Button appearance="subtle" icon={<ArrowLeft24Regular />} onClick={handleBack} aria-label={strings.Report_BackAria} />
         <Title3>{strings.Report_Title}</Title3>
         {/* Scan history can sit well below a large results table (up to 200
             rows, plus the size tiles and progress area above them) — this
@@ -720,6 +852,11 @@ export const StorageReportView: React.FC<StorageReportViewProps> = ({
       {warning && (
         <MessageBar intent="warning" style={{ marginBottom: tokens.spacingVerticalM }}>
           <MessageBarBody>{warning}</MessageBarBody>
+        </MessageBar>
+      )}
+      {saveNotice && (
+        <MessageBar intent={saveNotice.intent} style={{ marginBottom: tokens.spacingVerticalM }}>
+          <MessageBarBody>{saveNotice.text}</MessageBarBody>
         </MessageBar>
       )}
       {(canceledNotice || partialWarnings.length > 0) && (
@@ -943,7 +1080,111 @@ export const StorageReportView: React.FC<StorageReportViewProps> = ({
           </div>
 
           <div className={styles.row}>
-            <Checkbox label={strings.Report_ShowArchivalOnlyLabel} checked={staleOnly} onChange={(_, d) => setStaleOnly(!!d.checked)} />
+            <Input
+              style={{ minWidth: '260px', flex: '1 1 260px' }}
+              placeholder={strings.Report_Filter_SearchPlaceholder}
+              aria-label={strings.Report_Filter_SearchAria}
+              value={filter.query}
+              onChange={(_, d) => patchFilter({ query: d.value })}
+            />
+            <Dropdown
+              aria-label={strings.Report_Filter_Tier_Label}
+              style={{ minWidth: '170px' }}
+              value={filter.tier === 'stale' ? strings.Report_Filter_Tier_Stale : filter.tier === 'veryStale' ? strings.Report_Filter_Tier_VeryStale : strings.Report_Filter_Tier_All}
+              selectedOptions={[filter.tier]}
+              onOptionSelect={(_, d) => patchFilter({ tier: (d.optionValue as ReportFilter['tier']) ?? 'all' })}
+            >
+              <Option value="all">{strings.Report_Filter_Tier_All}</Option>
+              <Option value="stale">{strings.Report_Filter_Tier_Stale}</Option>
+              <Option value="veryStale">{strings.Report_Filter_Tier_VeryStale}</Option>
+            </Dropdown>
+            <Dropdown
+              aria-label={strings.Report_Filter_Library_Label}
+              style={{ minWidth: '170px' }}
+              value={filter.library || strings.Report_Filter_Library_All}
+              selectedOptions={[filter.library]}
+              onOptionSelect={(_, d) => patchFilter({ library: d.optionValue ?? '' })}
+            >
+              <Option value="">{strings.Report_Filter_Library_All}</Option>
+              {libraryNames.map((n) => <Option key={n} value={n}>{n}</Option>)}
+            </Dropdown>
+            <Dropdown
+              aria-label={strings.Report_Filter_MinSize_Label}
+              style={{ minWidth: '150px' }}
+              value={filter.minSizeMB > 0 ? formatString(strings.Report_Filter_MinSize_Option, { size: formatBytes(filter.minSizeMB * 1024 * 1024) }) : strings.Report_Filter_MinSize_None}
+              selectedOptions={[String(filter.minSizeMB)]}
+              onOptionSelect={(_, d) => patchFilter({ minSizeMB: parseInt(d.optionValue ?? '0', 10) || 0 })}
+            >
+              <Option value="0">{strings.Report_Filter_MinSize_None}</Option>
+              {[1, 10, 100, 1000].map((mb) => (
+                <Option key={mb} value={String(mb)}>{formatString(strings.Report_Filter_MinSize_Option, { size: formatBytes(mb * 1024 * 1024) })}</Option>
+              ))}
+            </Dropdown>
+            {isFilterActive(filter) && (
+              <Button appearance="subtle" size="small" onClick={() => { setFilter(EMPTY_FILTER); setFilterNotice(''); }}>
+                {strings.Report_Filter_Clear}
+              </Button>
+            )}
+          </div>
+          <div className={styles.row}>
+            {presetName === null ? (
+              <Button size="small" appearance="subtle" icon={<Bookmark24Regular />} disabled={!isFilterActive(filter)} onClick={() => setPresetName('')}>
+                {strings.Report_Filter_SavePreset}
+              </Button>
+            ) : (
+              <>
+                <Input
+                  size="small"
+                  autoFocus
+                  placeholder={strings.Report_Filter_PresetNameLabel}
+                  aria-label={strings.Report_Filter_PresetNameLabel}
+                  value={presetName}
+                  maxLength={60}
+                  onChange={(_, d) => setPresetName(d.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleSavePreset(); if (e.key === 'Escape') setPresetName(null); }}
+                />
+                <Button size="small" appearance="primary" disabled={!presetName.trim()} onClick={handleSavePreset}>{strings.Report_Filter_PresetSaveConfirm}</Button>
+                <Button size="small" appearance="secondary" onClick={() => setPresetName(null)}>{strings.Report_Filter_PresetCancel}</Button>
+              </>
+            )}
+            <Button size="small" appearance="subtle" icon={<Link24Regular />} onClick={handleCopyLink}>{strings.Report_Filter_CopyLink}</Button>
+            {presets.length > 0 && (
+              <>
+                <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{strings.Report_Filter_Presets_Label}</Text>
+                {presets.map((p) => (
+                  <span key={p.name} style={{ display: 'inline-flex', alignItems: 'center' }}>
+                    <Button
+                      size="small"
+                      appearance="outline"
+                      aria-label={formatString(strings.Report_Filter_PresetApplyAria, { name: p.name })}
+                      onClick={() => { setFilter(p.filter); setFilterNotice(''); }}
+                    >
+                      {p.name}
+                    </Button>
+                    <Button
+                      size="small"
+                      appearance="subtle"
+                      icon={<Delete24Regular />}
+                      aria-label={formatString(strings.Report_Filter_PresetDeleteAria, { name: p.name })}
+                      onClick={() => handleDeletePreset(p.name)}
+                    />
+                  </span>
+                ))}
+              </>
+            )}
+          </div>
+          {filterNotice && (
+            <Text style={{ display: 'block', color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200, marginBottom: tokens.spacingVerticalS }} role="status">
+              {filterNotice}
+            </Text>
+          )}
+
+          <div className={styles.row}>
+            {isFilterActive(filter) && (
+              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }} role="status">
+                {formatString(strings.Report_Filter_ShowingCount, { shown: filteredEntries.length.toLocaleString(), total: entries.length.toLocaleString() })}
+              </Text>
+            )}
             <Button
               icon={excelExporting ? <Spinner size="tiny" /> : <DocumentArrowDown24Regular />}
               onClick={handleExportExcel}
@@ -959,9 +1200,58 @@ export const StorageReportView: React.FC<StorageReportViewProps> = ({
             >
               {csvExporting ? strings.Report_ExportingButton : strings.Report_ExportCsvButton}
             </Button>
+            <Button
+              appearance="secondary"
+              icon={saveBusy ? <Spinner size="tiny" /> : <ArrowUpload24Regular />}
+              onClick={saveOpen ? () => setSaveOpen(false) : openSavePanel}
+              disabled={saveBusy}
+            >
+              {strings.Report_SaveToSharePointButton}
+            </Button>
+            <Button appearance="subtle" onClick={() => setShowInsights((v) => !v)}>
+              {showInsights ? strings.Report_Insights_Hide : strings.Report_Insights_Show}
+            </Button>
           </div>
 
+          {saveOpen && (
+            <div className={styles.row}>
+              {saveLibraries.length === 0 && !saveNotice ? (
+                <Spinner size="tiny" />
+              ) : saveLibraries.length === 0 ? (
+                <Text>{strings.Report_SaveNoLibraries}</Text>
+              ) : (
+                <>
+                  <Text size={200}>{strings.Report_SaveLibraryLabel}</Text>
+                  <Dropdown
+                    aria-label={strings.Report_SaveLibraryLabel}
+                    style={{ minWidth: '220px' }}
+                    value={saveLibraries.find((l) => l.serverRelativeUrl === saveLibraryUrl)?.title ?? ''}
+                    selectedOptions={[saveLibraryUrl]}
+                    onOptionSelect={(_, d) => setSaveLibraryUrl(d.optionValue ?? '')}
+                  >
+                    {saveLibraries.map((l) => <Option key={l.serverRelativeUrl} value={l.serverRelativeUrl}>{l.title}</Option>)}
+                  </Dropdown>
+                  <Button appearance="primary" size="small" disabled={saveBusy || !saveLibraryUrl} onClick={handleSaveToSharePoint}>
+                    {saveBusy ? strings.Report_Saving : strings.Report_SaveConfirmButton}
+                  </Button>
+                  <Button appearance="secondary" size="small" disabled={saveBusy} onClick={() => setSaveOpen(false)}>
+                    {strings.Report_SaveCancelButton}
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+
+          {showInsights && (
+            <ReportInsights entries={filteredEntries} versionHistoryIncluded={effectiveVersionHistoryIncluded} />
+          )}
+
           <TierLegend staleDays={effectiveStaleDays} veryStaleDays={effectiveVeryStaleDays} showFolder={false} />
+          {isFilterActive(filter) && filteredEntries.length === 0 && (
+            <Text style={{ display: 'block', margin: `${tokens.spacingVerticalS} 0`, color: tokens.colorNeutralForeground3 }}>
+              {strings.Report_Filter_NoMatches}
+            </Text>
+          )}
 
           <StorageTable
             rows={filteredEntries}
@@ -991,6 +1281,9 @@ export const StorageReportView: React.FC<StorageReportViewProps> = ({
         <Body1 style={{ color: tokens.colorNeutralForeground3 }}>{strings.Report_NoSavedScans}</Body1>
       ) : (
         <>
+          <Body1 style={{ color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200, display: 'block' }}>
+            {strings.Report_HistoryLocalNote}
+          </Body1>
           <Body1 style={{ color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 }}>
             {strings.Report_SelectTwoToCompare}
           </Body1>
@@ -1071,6 +1364,28 @@ export const StorageReportView: React.FC<StorageReportViewProps> = ({
           ))}
         </>
       )}
+
+      <div className={styles.statTile} style={{ marginTop: tokens.spacingVerticalM }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM, flexWrap: 'wrap', marginBottom: tokens.spacingVerticalS }}>
+          <Text weight="semibold">{strings.Report_Trend_Heading}</Text>
+          <Dropdown
+            size="small"
+            aria-label={strings.Report_Trend_Metric_Label}
+            style={{ minWidth: '200px' }}
+            value={trendMetricLabel}
+            selectedOptions={[trendMetric]}
+            onOptionSelect={(_, d) => setTrendMetric((d.optionValue as typeof trendMetric) ?? 'total')}
+          >
+            <Option value="total">{strings.Report_Trend_Metric_Total}</Option>
+            <Option value="current">{strings.Report_Trend_Metric_Current}</Option>
+            <Option value="versions">{strings.Report_Trend_Metric_Versions}</Option>
+            <Option value="stale">{strings.Report_Trend_Metric_Stale}</Option>
+          </Dropdown>
+        </div>
+        {trendPoints.length >= 2
+          ? <TrendChart points={trendPoints} metricLabel={trendMetricLabel} />
+          : <Text style={{ color: tokens.colorNeutralForeground3 }}>{strings.Report_Trend_NeedTwo}</Text>}
+      </div>
 
       {(comparison || comparing) && (
         <div className={styles.statTile} style={{ marginTop: tokens.spacingVerticalM }}>

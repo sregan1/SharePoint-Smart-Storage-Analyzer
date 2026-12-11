@@ -7,6 +7,7 @@ import * as siteDiscovery from './sp/siteDiscovery';
 import * as storageMetrics from './sp/storageMetrics';
 import * as libraryStats from './sp/libraryStats';
 import * as storageScan from './sp/storageScan';
+import * as uploadFileModule from './sp/uploadFile';
 import { ScanResult } from './sp/storageScan';
 
 export type { WalkOptions, WalkProgress } from './sp/storageMetrics';
@@ -133,6 +134,11 @@ export class StorageAnalyzerService {
     options?: storageMetrics.WalkOptions,
   ): ReturnType<typeof storageMetrics.getFolderFiles> {
     return storageMetrics.getFolderFiles(this.client, siteUrl, library, serverRelativeUrl, options);
+  }
+
+  /** Uploads a file into a library folder, replacing one with the same name. */
+  uploadFile(siteUrl: string, folderServerRelativeUrl: string, fileName: string, blob: Blob): Promise<void> {
+    return uploadFileModule.uploadFile(this.client, siteUrl, folderServerRelativeUrl, fileName, blob);
   }
 
   // ── Storage Report (full recursive scan) ──────────────────────────────────

@@ -360,6 +360,84 @@ declare interface ISmartStorageAnalyzerWebPartStrings {
   Export_TypeFolder: string;
   Export_TypeFile: string;
   Export_Unknown: string;
+
+  // ── App shell additions ──
+  App_ScanInProgress: string;
+  App_ConfirmLeaveScan: string;
+  App_PermissionCheckFailed: string;
+
+  // ── Storage Report — filters ──
+  Report_Filter_SearchPlaceholder: string;
+  Report_Filter_SearchAria: string;
+  Report_Filter_Tier_Label: string;
+  Report_Filter_Tier_All: string;
+  Report_Filter_Tier_Stale: string;
+  Report_Filter_Tier_VeryStale: string;
+  Report_Filter_Library_Label: string;
+  Report_Filter_Library_All: string;
+  Report_Filter_MinSize_Label: string;
+  Report_Filter_MinSize_None: string;
+  Report_Filter_MinSize_Option: string;
+  Report_Filter_Clear: string;
+  Report_Filter_ShowingCount: string;
+  Report_Filter_NoMatches: string;
+  Report_Filter_SavePreset: string;
+  Report_Filter_PresetNameLabel: string;
+  Report_Filter_PresetSaveConfirm: string;
+  Report_Filter_PresetCancel: string;
+  Report_Filter_Presets_Label: string;
+  Report_Filter_PresetApplyAria: string;
+  Report_Filter_PresetDeleteAria: string;
+  Report_Filter_CopyLink: string;
+  Report_Filter_LinkCopied: string;
+  Report_Filter_LinkFailed: string;
+
+  // ── Storage Report — save to SharePoint ──
+  Report_SaveToSharePointButton: string;
+  Report_SaveLibraryLabel: string;
+  Report_SaveConfirmButton: string;
+  Report_SaveCancelButton: string;
+  Report_Saving: string;
+  Report_SaveSuccess: string;
+  Report_SaveFailed: string;
+  Report_SaveLibrariesFailed: string;
+  Report_SaveNoLibraries: string;
+  Report_HistoryLocalNote: string;
+
+  // ── Storage Report — insights ──
+  Report_Insights_Show: string;
+  Report_Insights_Hide: string;
+  Report_Insights_Heading: string;
+  Report_Trim_Heading: string;
+  Report_Trim_KeepLabel: string;
+  Report_Trim_KeepOption: string;
+  Report_Trim_Result: string;
+  Report_Trim_None: string;
+  Report_Trim_Note: string;
+  Report_Trim_Unavailable: string;
+  Report_Dupes_Heading: string;
+  Report_Dupes_Summary: string;
+  Report_Dupes_None: string;
+  Report_Dupes_Note: string;
+  Report_Dupes_Copies: string;
+  Report_Dupes_ShowingTop: string;
+  Report_Folders_Heading: string;
+  Report_Folders_Note: string;
+  Report_Folders_Files: string;
+
+  // ── Storage Report — trend ──
+  Report_Trend_Heading: string;
+  Report_Trend_Metric_Label: string;
+  Report_Trend_Metric_Total: string;
+  Report_Trend_Metric_Current: string;
+  Report_Trend_Metric_Versions: string;
+  Report_Trend_Metric_Stale: string;
+  Report_Trend_NeedTwo: string;
+  Report_Trend_Aria: string;
+  Report_Trend_ShowTable: string;
+  Report_Trend_Col_Date: string;
+  Report_Trend_Col_Value: string;
+  Report_Trend_Point: string;
 }
 
 declare module 'SmartStorageAnalyzerWebPartStrings' {

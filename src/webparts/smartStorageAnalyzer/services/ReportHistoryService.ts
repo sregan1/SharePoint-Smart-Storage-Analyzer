@@ -41,7 +41,25 @@ function chunkRange(reportId: string): IDBKeyRange {
 }
 
 export class ReportHistoryService {
+  // One shared connection for the life of the page. Opening and closing a
+  // connection per call (a save alone makes several) is pure overhead.
+  private dbPromise: Promise<IDBDatabase> | undefined;
+
   private openDb(): Promise<IDBDatabase> {
+    if (!this.dbPromise) {
+      this.dbPromise = this.openDbUncached().then((db) => {
+        // Another tab upgrading the schema, or the browser closing the
+        // connection, must not leave a dead handle cached.
+        const drop = (): void => { this.dbPromise = undefined; };
+        db.onversionchange = () => { db.close(); drop(); };
+        db.onclose = drop;
+        return db;
+      }, (err) => { this.dbPromise = undefined; throw err; });
+    }
+    return this.dbPromise;
+  }
+
+  private openDbUncached(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = (e) => {
@@ -156,7 +174,7 @@ export class ReportHistoryService {
         return { listingSaved: false, quotaExceeded: true };
       }
     } finally {
-      db.close();
+      // Shared connection — intentionally left open.
     }
   }
 
@@ -227,7 +245,7 @@ export class ReportHistoryService {
       });
       return rows.reverse(); // newest first
     } finally {
-      if (!existingDb) db.close();
+      // Shared connection — intentionally left open.
     }
   }
 
@@ -262,7 +280,7 @@ export class ReportHistoryService {
         chunksReq.onerror = () => reject(chunksReq.error);
       });
     } finally {
-      db.close();
+      // Shared connection — intentionally left open.
     }
   }
 
@@ -274,7 +292,7 @@ export class ReportHistoryService {
         deleteListing(tx.objectStore(ENTRIES_STORE), id);
       });
     } finally {
-      db.close();
+      // Shared connection — intentionally left open.
     }
   }
 }

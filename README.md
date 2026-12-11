@@ -59,6 +59,10 @@ Scan a site — and optionally its subsites — and export a report of archival 
 | **Excel export** | Color-coded `.xlsx` workbook with a Summary sheet and a full file-level Details sheet; filename prefixed with the site name |
 | **CSV export** | Plain-text alternative for scripted processing; filename prefixed with the site name |
 | **Scan history** | Past scans persist in IndexedDB (10 most recent, listings stored in chunks so even a very large report doesn't have to be written or read as one piece), with a cross-site visibility toggle. Every saved report keeps its complete file listing — there's no row cap; if browser storage genuinely runs out of room, the *oldest* report's listing (never its summary) is evicted to make room, flagged with a "No file list" badge. Deleting a saved scan asks for confirmation first |
+| **Filters & saved filters** | Search by library, name, path or author; filter by status, library and minimum size; save filters by name and share them as a link |
+| **Insights** | Version-trimming estimate, possible duplicates, and largest folders |
+| **Storage trend** | Chart of total/current/version/stale storage across saved scans, with a table alternative |
+| **Save to SharePoint** | Upload the Excel report into a document library on the site |
 | **Report compare** | Diff two saved scans to see size change, new archival candidates, and resolved items over time — with a warning if the two scans are from different sites |
 
 ---

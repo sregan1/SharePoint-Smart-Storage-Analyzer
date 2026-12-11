@@ -185,12 +185,24 @@ Once the scan completes, summary tiles show the result in two groups. The first 
 
 ![Completed scan results, showing the summary tiles and the sortable file-level results table](docs/screenshots/05_report_results.png)
 
-Check **Show archival candidates only** to filter the table (and the exports) down to Stale and Very-stale files, hiding Active ones.
+Use the filter bar above the table to narrow the results (and the exports) by text (library, name, path or author), **Status** (all, stale and very stale, or very stale only), **Library**, and **Minimum size**.  **Clear filters** resets them.
+
+- **Save filter** stores the current filter under a name in this browser.  Click a saved filter to apply it again, or its delete icon to remove it.
+- **Copy link** copies a link that carries the filter.  Anyone opening it (on the same site, in a browser that has a saved scan) lands on the Storage Report with the newest saved scan loaded and the filter applied.  The link contains no report data.
+
+### Insights
+
+Click **Show insights** for three panels that follow the active filter:
+
+- **Version trimming estimate** — choose how many newest versions to keep and see roughly how much space would be freed.  It is an estimate: it assumes a file's versions are about the same size.  Needs a scan that included version history.
+- **Possible duplicates** — files sharing a name and size, with the space one-copy-each would free.  Matched by name and size, not content, so review before deleting.
+- **Largest folders** — folders ranked by the files stored directly in them, including retained versions when measured.
 
 ### Exporting
 
 - **Export Excel** — a color-coded `.xlsx` workbook with a Summary sheet and a full file-level Details sheet.
 - **Export CSV** — a plain-text alternative for scripted processing or import into another tool.
+- **Save to SharePoint** — pick a document library on this site and upload the Excel report there (replacing a file of the same name).  You need permission to add files to that library.
 
 Both exported filenames include the site's name, so reports from different sites don't collide when saved to the same folder. Reopening a saved scan from a different site (via **Show reports from other sites**, below) and exporting it uses that scan's own site name, not the site the web part is currently on.
 
@@ -201,6 +213,10 @@ Every completed scan is saved automatically to a history log in your browser (th
 Scroll down to **Scan history** to see past scans by date, with badges for their total storage, current files, and version history (the first and last only if that scan included version history), and their stale-file count. By default, only scans of the current site are shown; check **Show reports from other sites** to reveal scans saved while using the web part on other sites (scan history is stored per-browser, shared across every site you've used the tool on, not per-site).
 
 Click **View** on any entry to reload those results without re-scanning — the reloaded report shows its *own* saved settings (the stale/very-stale thresholds and version-history option in effect at the time it was scanned), not your current Settings, so an old report always reflects exactly what was true when it ran. **View** is unavailable while a scan is running. Use the delete icon to remove a saved scan — you'll be asked to confirm, since it can't be undone.
+
+### Storage Trend
+
+Below the history list, the **Storage trend** chart plots one metric (total storage, current files, version history, or stale and very-stale files) across this site's saved scans.  Hover or Tab to a point to see its value, or open **Show as table**.  At least two saved scans are needed.
 
 ### Comparing Reports
 

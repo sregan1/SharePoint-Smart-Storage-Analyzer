@@ -4,6 +4,49 @@ All notable changes to this project are documented here.
 
 ---
 
+## [1.6.0] — 2026-12-10
+
+### Added
+
+- **Storage trend chart**
+  The Storage Report now charts total storage, current files, version history or stale storage across
+  this site's saved scans, with a table alternative.
+
+- **Version trimming estimate**
+  Shows roughly how much space would be freed if each file kept only its newest 1, 5, 10, 25, 50 or 100 versions.
+
+- **Possible duplicates**
+  Groups files that share a name and size and shows how much space keeping one copy would free.
+
+- **Largest folders**
+  Ranks the folders holding the most data, including retained versions.
+
+- **Filters, saved filters and links**
+  Search by library, name, path or author, and filter by status, library and minimum size.  Filters
+  can be saved by name (in this browser) and shared as a link that opens your newest saved scan with
+  the filter applied.
+
+- **Save to SharePoint**
+  Uploads the Excel report (respecting the current filter) into a document library on the site.
+
+- **Scan-in-progress indicator** in the header, and a confirmation before leaving a running scan.
+
+### Changed
+
+- Canceling a scan now also stops requests that are waiting out SharePoint throttling.
+- Comparing two saved scans no longer reloads both file listings when the history list refreshes.
+- Scan history uses one shared browser storage connection instead of opening one per operation.
+- If the site-owner permission check fails, a neutral note is shown instead of silently assuming access.
+- Changing the default view in the property pane now applies to an already-open page.
+
+### Fixed
+
+- The request client tag now reports the real app version.
+- CSV export quotes values containing a carriage return.
+- Batch request queue bookkeeping is no longer quadratic under heavy load.
+
+---
+
 ## [1.5.0] — 2026-10-13
 
 ### Added
